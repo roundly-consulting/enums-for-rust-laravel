@@ -60,6 +60,24 @@ enum Release {
     V1,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Helpers)]
+enum Extreme {
+    #[helpers(value = -9223372036854775808)]
+    Min,
+    #[helpers(value = 9223372036854775807)]
+    Max,
+}
+
+#[test]
+fn a19_values_span_the_whole_i64_range() {
+    assert_eq!(
+        Extreme::values(),
+        vec![EnumValue::Int(i64::MIN), EnumValue::Int(i64::MAX)]
+    );
+    assert_eq!(Extreme::try_from_value(i64::MIN), Some(Extreme::Min));
+    assert_eq!(Extreme::to_options().len(), Extreme::count());
+}
+
 fn create() -> Application {
     translation::register_app(&LANG);
     Application::configure()
@@ -220,4 +238,21 @@ async fn values_with_dots_are_always_untranslated(app: Application) {
     let _ = &app;
     assert_eq!(Release2::untranslated(Some("en")), Ok(vec![Release2::V1]));
     assert_eq!(Release2::V1.label(), "V1.0");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Helpers)]
+enum Stage {
+    Drafting,
+}
+
+#[laravel::test(app = create)]
+#[allow(clippy::unused_async)] // the test app needs an async test
+async fn b7_a6_json_labels_never_fall_back_to_another_locale(app: Application) {
+    let _ = &app;
+    assert_eq!(Stage::Drafting.label(), "Being drafted");
+
+    // PHP's `readable()` asks the translator for the headline: a JSON line only counts in the
+    // requested locale, so `sk` without the line reads the headline, not the English line.
+    locale::set("sk");
+    assert_eq!(Stage::Drafting.label(), "Drafting");
 }

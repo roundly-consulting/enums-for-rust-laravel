@@ -32,7 +32,8 @@
 //! 1. with `#[helpers(translated_labels)]`, the line `<group>.<value>` in the current locale,
 //!    then the fallback locale (the group defaults to `enums.<snake_case_name>`);
 //! 2. the value's headline (`in_progress` reads `In Progress`), translated when the application
-//!    has a line keyed by that headline (its `<locale>.json` file);
+//!    has a line keyed by that headline in the current locale's `<locale>.json` file (as in
+//!    Laravel, JSON lines don't fall back to another locale);
 //! 3. the headline itself.
 //!
 //! Translations come from the package toolkit's translator, so the application registers its
@@ -356,15 +357,10 @@ pub trait Helpers: Sized + Clone + Serialize + 'static {
     }
 }
 
-/// The line for `key` in the current locale, then the fallback locale.
+/// The line for `key` in the current locale, as the PHP twin's translator `get` reads it: a group
+/// line falls back to the fallback locale, a JSON line (the headline) never does.
 fn translated_line(key: &str) -> Option<String> {
-    let current = locale::current();
-    translation::line(key, &current).or_else(|| {
-        let fallback = locale::fallback();
-        (fallback != current)
-            .then(|| translation::line(key, &fallback))
-            .flatten()
-    })
+    translation::get_in(&locale::current(), key)
 }
 
 fn short_type_name<T>() -> &'static str {
@@ -414,11 +410,11 @@ fn laravel_headline(value: &str) -> String {
         .join(" ")
 }
 
-/// Laravel's `Str::ucsplit()`: splits before every upper-case letter.
+/// Laravel's `Str::ucsplit()`: splits before every upper-case letter (`\p{Lu}`).
 fn ucsplit(value: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for character in value.chars() {
-        if character.is_uppercase() || parts.is_empty() {
+        if is_upper_case_letter(character) || parts.is_empty() {
             parts.push(String::new());
         }
         if let Some(last) = parts.last_mut() {
@@ -429,21 +425,50 @@ fn ucsplit(value: &str) -> Vec<String> {
     parts
 }
 
+/// General category `Lu`. Rust's `is_uppercase` is the wider `Uppercase` property, which adds
+/// `Other_Uppercase`: Roman numerals (`Ⅷ`) and circled and squared letters (`Ⓐ`), which PCRE's
+/// `\p{Lu}` (and so `Str::ucsplit`) doesn't split before.
+fn is_upper_case_letter(character: char) -> bool {
+    character.is_uppercase()
+        && !matches!(
+            character,
+            '\u{2160}'..='\u{216F}'
+                | '\u{24B6}'..='\u{24CF}'
+                | '\u{1F130}'..='\u{1F149}'
+                | '\u{1F150}'..='\u{1F169}'
+                | '\u{1F170}'..='\u{1F189}'
+        )
+}
+
 /// PHP's `mb_convert_case($value, MB_CASE_TITLE)`: a cased letter that follows no other cased
 /// letter goes to title case, the other cased letters to lower case. Case-ignorable characters
-/// (`'`, `.`, `:`, combining marks, …) don't end a word; anything else (digits, `-`, spaces) does.
+/// (`'`, `.`, `:`, combining marks, …) neither start nor end a word; anything else (digits, `-`,
+/// spaces) ends one. A capital sigma that ends a word lower-cases to the final form `ς`, as in PHP.
 fn title(value: &str) -> String {
+    let characters: Vec<char> = value.chars().collect();
     let mut result = String::with_capacity(value.len());
     let mut in_word = false;
 
-    for character in value.chars() {
+    for (index, &character) in characters.iter().enumerate() {
         if is_case_ignorable(character) {
-            result.push(character);
-        } else if is_cased(character) {
+            // Mapped like any other character, but it doesn't start or end a word: the combining
+            // iota subscript (U+0345) is both, and title-cases to a capital iota outside a word.
             if in_word {
                 result.extend(character.to_lowercase());
             } else {
                 result.push_str(&title_case(character));
+            }
+        } else if is_cased(character) {
+            if !in_word {
+                result.push_str(&title_case(character));
+            } else if character == 'Σ' {
+                result.push(if ends_word(characters.get(index + 1..).unwrap_or_default()) {
+                    'ς'
+                } else {
+                    'σ'
+                });
+            } else {
+                result.extend(character.to_lowercase());
             }
             in_word = true;
         } else {
@@ -453,6 +478,14 @@ fn title(value: &str) -> String {
     }
 
     result
+}
+
+/// Unicode's `Final_Sigma` look-ahead: no cased letter follows, case-ignorable characters aside.
+fn ends_word(rest: &[char]) -> bool {
+    !rest
+        .iter()
+        .find(|character| !is_case_ignorable(**character))
+        .is_some_and(|character| is_cased(*character))
 }
 
 fn is_cased(character: char) -> bool {
@@ -474,20 +507,48 @@ fn is_case_ignorable(character: char) -> bool {
     )
 }
 
-/// The title-case form of a character (Rust's standard library only has upper and lower case).
+/// The title-case form of a character (Rust's standard library only has upper and lower case):
+/// Unicode's title-case mappings wherever they differ from upper case.
 fn title_case(character: char) -> String {
-    match character {
-        'ǆ' | 'ǅ' | 'Ǆ' => "ǅ".to_owned(),
-        'ǉ' | 'ǈ' | 'Ǉ' => "ǈ".to_owned(),
-        'ǌ' | 'ǋ' | 'Ǌ' => "ǋ".to_owned(),
-        'ǳ' | 'ǲ' | 'Ǳ' => "ǲ".to_owned(),
-        'ß' => "Ss".to_owned(),
-        'ﬀ' => "Ff".to_owned(),
-        'ﬁ' => "Fi".to_owned(),
-        'ﬂ' => "Fl".to_owned(),
-        'ﬃ' => "Ffi".to_owned(),
-        'ﬄ' => "Ffl".to_owned(),
-        'ﬅ' | 'ﬆ' => "St".to_owned(),
-        _ => character.to_uppercase().collect(),
-    }
+    let title = match character {
+        'ǆ' | 'ǅ' | 'Ǆ' => "ǅ",
+        'ǉ' | 'ǈ' | 'Ǉ' => "ǈ",
+        'ǌ' | 'ǋ' | 'Ǌ' => "ǋ",
+        'ǳ' | 'ǲ' | 'Ǳ' => "ǲ",
+        'ß' => "Ss",
+        'ﬀ' => "Ff",
+        'ﬁ' => "Fi",
+        'ﬂ' => "Fl",
+        'ﬃ' => "Ffi",
+        'ﬄ' => "Ffl",
+        'ﬅ' | 'ﬆ' => "St",
+        // Armenian ligatures: a capital and a small letter.
+        'և' => "Եւ",
+        'ﬓ' => "Մն",
+        'ﬔ' => "Մե",
+        'ﬕ' => "Մի",
+        'ﬖ' => "Վն",
+        'ﬗ' => "Մխ",
+        // Greek letters with an iota subscript keep it (prosgegrammeni) instead of a capital iota.
+        'ᾳ' | 'ᾼ' => "ᾼ",
+        'ῃ' | 'ῌ' => "ῌ",
+        'ῳ' | 'ῼ' => "ῼ",
+        'ᾲ' => "\u{1FBA}\u{0345}",
+        'ᾴ' => "\u{0386}\u{0345}",
+        'ᾷ' => "\u{0391}\u{0342}\u{0345}",
+        'ῂ' => "\u{1FCA}\u{0345}",
+        'ῄ' => "\u{0389}\u{0345}",
+        'ῇ' => "\u{0397}\u{0342}\u{0345}",
+        'ῲ' => "\u{1FFA}\u{0345}",
+        'ῴ' => "\u{038F}\u{0345}",
+        'ῷ' => "\u{03A9}\u{0342}\u{0345}",
+        // ᾀ..ᾯ: the small forms title-case to their `ᾈ`-style forms (bit 3 set), which map to themselves.
+        '\u{1F80}'..='\u{1FAF}' => {
+            return char::from_u32(u32::from(character) | 0x08).map_or_else(String::new, String::from);
+        }
+        // Georgian has no title case: a letter keeps its form.
+        '\u{10D0}'..='\u{10FA}' | '\u{10FD}'..='\u{10FF}' => return character.to_string(),
+        _ => return character.to_uppercase().collect(),
+    };
+    title.to_owned()
 }

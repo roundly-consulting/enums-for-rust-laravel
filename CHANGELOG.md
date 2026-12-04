@@ -11,3 +11,9 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 ### Added
 
 - First release: the Rust twin of [`enums-for-laravel`](https://github.com/roundly-consulting/enums-for-laravel) for Laravel Rust 0.2.
+- `headline()` matches PHP's `Str::headline` for Greek final sigma, Georgian, Armenian ligatures,
+  iota subscripts and Roman numerals / circled letters (pinned by the PHP-generated golden).
+- `#[derive(Helpers)]` rejects two cases with the same value at compile time and accepts
+  `value = -9223372036854775808` (`i64::MIN`).
+- A label's headline JSON line is read in the current locale only, never the fallback locale's,
+  as PHP's translator does.

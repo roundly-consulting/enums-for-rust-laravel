@@ -3,10 +3,14 @@
 //! Use the macro through that crate, which re-exports it next to the `Helpers` trait it
 //! implements.
 
+use std::collections::HashMap;
+
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Expr, ExprLit, ExprUnary, Fields, Lit, LitStr, UnOp, parse_macro_input};
+use syn::{
+    Attribute, Data, DataEnum, DeriveInput, Expr, ExprLit, ExprUnary, Fields, Lit, LitStr, UnOp, parse_macro_input,
+};
 
 /// Implements `enums_for_rust_laravel::Helpers` for a field-less enum.
 ///
@@ -19,7 +23,11 @@ use syn::{Attribute, Data, DeriveInput, Expr, ExprLit, ExprUnary, Fields, Lit, L
 ///
 /// Variant attributes, inside `#[helpers(..)]`:
 ///
-/// - `value = "in-progress"` or `value = 5`: the case's value, instead of its Serde name.
+/// - `value = "in-progress"` or `value = 5`: the case's value, instead of its Serde name. Any
+///   `i64` works, `i64::MIN` included.
+///
+/// Two cases can't share a value: it fails to compile, as a PHP enum with a duplicate value
+/// fails. Cases without `value` are compared by their Serde name (`rename`, `rename_all`).
 /// - `color = "success"`: the case's colour for `presentation()`.
 #[proc_macro_derive(Helpers, attributes(helpers))]
 pub fn derive_helpers(input: TokenStream) -> TokenStream {
@@ -33,11 +41,28 @@ struct EnumOptions {
 }
 
 struct VariantOptions {
-    value: Option<TokenStream2>,
+    value: Option<(Value, TokenStream2)>,
     color: Option<LitStr>,
 }
 
-fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
+/// A case's value as the macro sees it, to find two cases with the same one.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Value {
+    String(String),
+    Int(i64),
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::String(value) => formatter.write_str(value),
+            Self::Int(value) => write!(formatter, "{value}"),
+        }
+    }
+}
+
+/// The enum's variants, or why `Helpers` can't be derived for `input`.
+fn enum_data(input: &DeriveInput) -> syn::Result<&DataEnum> {
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(
             input,
@@ -52,8 +77,15 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         ));
     }
 
+    Ok(data)
+}
+
+fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
+    let data = enum_data(input)?;
     let name = &input.ident;
     let options = enum_options(&input.attrs, &name.to_string())?;
+    let rename_all = serde_rename_all(&input.attrs);
+    let mut taken: HashMap<Value, String> = HashMap::new();
 
     let mut variants = Vec::new();
     let mut names = Vec::new();
@@ -73,7 +105,14 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         variants.push(quote!(Self::#ident));
         names.push(ident.to_string());
 
-        if let Some(value) = &variant_options.value {
+        claim_value(
+            &mut taken,
+            variant,
+            variant_options.value.as_ref().map(|(value, _)| value),
+            rename_all.as_deref(),
+        )?;
+
+        if let Some((_, value)) = &variant_options.value {
             any_value = true;
             values.push(quote!(Self::#ident => ::core::option::Option::Some(#value)));
         } else {
@@ -213,36 +252,179 @@ fn variant_options(attributes: &[Attribute]) -> syn::Result<VariantOptions> {
     Ok(options)
 }
 
-fn value_tokens(expression: &Expr) -> syn::Result<TokenStream2> {
-    match expression {
+fn value_tokens(expression: &Expr) -> syn::Result<(Value, TokenStream2)> {
+    let invalid = || syn::Error::new_spanned(expression, "`value` must be a string or an integer literal");
+
+    let (number, negative) = match expression {
         Expr::Lit(ExprLit {
             lit: Lit::Str(text), ..
-        }) => Ok(quote!(::enums_for_rust_laravel::EnumValue::String(::std::string::String::from(#text)))),
+        }) => {
+            return Ok((
+                Value::String(text.value()),
+                quote!(::enums_for_rust_laravel::EnumValue::String(::std::string::String::from(#text))),
+            ));
+        }
         Expr::Lit(ExprLit {
             lit: Lit::Int(number), ..
-        }) => {
-            let number: i64 = number.base10_parse()?;
-            Ok(quote!(::enums_for_rust_laravel::EnumValue::Int(#number)))
-        }
+        }) => (number, false),
         Expr::Unary(ExprUnary {
             op: UnOp::Neg(_), expr, ..
         }) => match expr.as_ref() {
             Expr::Lit(ExprLit {
                 lit: Lit::Int(number), ..
-            }) => {
-                let number: i64 = number.base10_parse()?;
-                let number = -number;
-                Ok(quote!(::enums_for_rust_laravel::EnumValue::Int(#number)))
-            }
-            _ => Err(syn::Error::new_spanned(
-                expression,
-                "`value` must be a string or an integer literal",
-            )),
+            }) => (number, true),
+            _ => return Err(invalid()),
         },
-        _ => Err(syn::Error::new_spanned(
-            expression,
-            "`value` must be a string or an integer literal",
-        )),
+        _ => return Err(invalid()),
+    };
+
+    // Parsed wider and negated before the range check, so `-9223372036854775808` (i64::MIN) fits.
+    let magnitude: i128 = number.base10_parse()?;
+    let number = i64::try_from(if negative { -magnitude } else { magnitude })
+        .map_err(|_| syn::Error::new_spanned(expression, "`value` is out of range for an i64"))?;
+    let tokens = if number == i64::MIN {
+        quote!(::core::primitive::i64::MIN)
+    } else {
+        quote!(#number)
+    };
+    Ok((
+        Value::Int(number),
+        quote!(::enums_for_rust_laravel::EnumValue::Int(#tokens)),
+    ))
+}
+
+/// The enum's Serde `rename_all` rule (`PascalCase`, Serde's default, when it has none), or
+/// `None` when Serde doesn't serialize its cases as plain names (`tag`, `untagged`, `into`, ...).
+fn serde_rename_all(attributes: &[Attribute]) -> Option<String> {
+    let mut rule = "PascalCase".to_owned();
+    for attribute in attributes.iter().filter(|attribute| attribute.path().is_ident("serde")) {
+        let mut plain = true;
+        let parsed = attribute.parse_nested_meta(|meta| {
+            if meta.path.is_ident("rename_all") {
+                if let Some(value) = serialize_string(&meta)? {
+                    rule = value;
+                }
+            } else if ["tag", "content", "untagged", "into", "remote", "transparent"]
+                .iter()
+                .any(|name| meta.path.is_ident(name))
+            {
+                plain = false;
+                skip_value(&meta)?;
+            } else {
+                skip_value(&meta)?;
+            }
+            Ok(())
+        });
+        if parsed.is_err() || !plain {
+            return None;
+        }
+    }
+    Some(rule)
+}
+
+/// The name Serde serializes a unit variant as: its `rename`, or `rule` applied to its name.
+fn serde_name(attributes: &[Attribute], variant: &str, rule: &str) -> String {
+    let mut renamed = None;
+    for attribute in attributes.iter().filter(|attribute| attribute.path().is_ident("serde")) {
+        let _ = attribute.parse_nested_meta(|meta| {
+            if meta.path.is_ident("rename") {
+                if let Some(value) = serialize_string(&meta)? {
+                    renamed = Some(value);
+                }
+            } else {
+                skip_value(&meta)?;
+            }
+            Ok(())
+        });
+    }
+    renamed.unwrap_or_else(|| apply_rename_rule(rule, variant))
+}
+
+/// Records `variant`'s value in `taken`, failing on a value another case already has. PHP refuses
+/// two cases with one value; here one case would be unreachable by value. A case without an
+/// explicit value is known by its Serde name, unless Serde doesn't serialize plain names.
+fn claim_value(
+    taken: &mut HashMap<Value, String>,
+    variant: &syn::Variant,
+    explicit: Option<&Value>,
+    rename_all: Option<&str>,
+) -> syn::Result<()> {
+    let ident = variant.ident.to_string();
+    let value = match explicit {
+        Some(value) => value.clone(),
+        None => match rename_all {
+            Some(rule) => Value::String(serde_name(&variant.attrs, &ident, rule)),
+            None => return Ok(()),
+        },
+    };
+    if let Some(other) = taken.get(&value) {
+        return Err(syn::Error::new_spanned(
+            variant,
+            format!(
+                "duplicate value `{value}`: `{other}` and `{ident}` would both have it; give one of them another \
+                 `#[helpers(value = ..)]`"
+            ),
+        ));
+    }
+    taken.insert(value, ident);
+    Ok(())
+}
+
+/// `key = "value"`, or the `serialize` half of `key(serialize = "..", deserialize = "..")`.
+fn serialize_string(meta: &syn::meta::ParseNestedMeta) -> syn::Result<Option<String>> {
+    if meta.input.peek(syn::Token![=]) {
+        let value: LitStr = meta.value()?.parse()?;
+        return Ok(Some(value.value()));
+    }
+    let mut serialize = None;
+    meta.parse_nested_meta(|inner| {
+        let value: LitStr = inner.value()?.parse()?;
+        if inner.path.is_ident("serialize") {
+            serialize = Some(value.value());
+        }
+        Ok(())
+    })?;
+    Ok(serialize)
+}
+
+/// Consumes a Serde option the macro doesn't need: `key`, `key = expr` or `key(...)`.
+fn skip_value(meta: &syn::meta::ParseNestedMeta) -> syn::Result<()> {
+    if meta.input.peek(syn::Token![=]) {
+        let _: Expr = meta.value()?.parse()?;
+    } else if meta.input.peek(syn::token::Paren) {
+        let content;
+        syn::parenthesized!(content in meta.input);
+        let _: TokenStream2 = content.parse()?;
+    }
+    Ok(())
+}
+
+/// Serde's `RenameRule::apply_to_variant`.
+fn apply_rename_rule(rule: &str, variant: &str) -> String {
+    let snake = || {
+        let mut snake = String::new();
+        for (index, character) in variant.char_indices() {
+            if index > 0 && character.is_uppercase() {
+                snake.push('_');
+            }
+            snake.push(character.to_ascii_lowercase());
+        }
+        snake
+    };
+    match rule {
+        "lowercase" => variant.to_ascii_lowercase(),
+        "UPPERCASE" => variant.to_ascii_uppercase(),
+        "camelCase" => {
+            let mut characters = variant.chars();
+            characters.next().map_or_else(String::new, |first| {
+                first.to_ascii_lowercase().to_string() + characters.as_str()
+            })
+        }
+        "snake_case" => snake(),
+        "SCREAMING_SNAKE_CASE" => snake().to_ascii_uppercase(),
+        "kebab-case" => snake().replace('_', "-"),
+        "SCREAMING-KEBAB-CASE" => snake().to_ascii_uppercase().replace('_', "-"),
+        _ => variant.to_owned(),
     }
 }
 
@@ -357,6 +539,83 @@ mod tests {
         let plain = expand_str("enum E {}").unwrap();
         assert!(plain.contains("match * self { }"));
         assert!(!plain.contains("fn custom_value"));
+    }
+
+    #[test]
+    fn a19_rejects_duplicate_values() {
+        // Two explicit values.
+        let error = expand_str("enum A { #[helpers(value = 1)] B, #[helpers(value = 1)] C }").unwrap_err();
+        assert!(error.contains("duplicate value `1`"), "{error}");
+        assert!(expand_str("enum A { #[helpers(value = 0)] B, #[helpers(value = -0)] C }").is_err());
+
+        // An explicit value against another case's Serde name.
+        let error =
+            expand_str("#[serde(rename_all = \"snake_case\")] enum Plan { Free, #[helpers(value = \"free\")] Legacy }")
+                .unwrap_err();
+        assert!(error.contains("duplicate value `free`"), "{error}");
+        assert!(error.contains("`Free`") && error.contains("`Legacy`"), "{error}");
+        assert!(expand_str("enum A { #[serde(rename = \"x\")] B, #[helpers(value = \"x\")] C }").is_err());
+        assert!(expand_str("enum A { B, #[helpers(value = \"B\")] C }").is_err());
+
+        // `rename(serialize = ..)`, and Serde options the check doesn't need, are read past.
+        assert!(
+            expand_str(
+                "enum A { #[serde(rename(serialize = \"x\", deserialize = \"y\"))] B, #[helpers(value = \"x\")] C }"
+            )
+            .is_err()
+        );
+        assert!(
+            expand_str(
+                "#[serde(rename_all = \"snake_case\", deny_unknown_fields, bound(serialize = \"\"))] enum A { #[serde(alias = \"q\", skip_deserializing)] B, #[helpers(value = \"b\")] C }"
+            )
+            .is_err()
+        );
+        // Serde doesn't serialize plain names here, so only explicit values are compared.
+        assert!(expand_str("#[serde(tag = \"t\")] enum A { B, #[helpers(value = \"B\")] C }").is_ok());
+        assert!(expand_str("#[serde(untagged)] enum A { B, #[helpers(value = \"B\")] C }").is_ok());
+
+        // Strings and integers never collide, and distinct Serde names pass.
+        assert!(expand_str("enum A { #[helpers(value = 5)] B, #[helpers(value = \"5\")] C }").is_ok());
+        assert!(
+            expand_str(
+                "#[serde(rename_all = \"kebab-case\")] enum A { HotNews, #[helpers(value = \"hot_news\")] Old }"
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a19_serde_names_follow_serde_rename_rules() {
+        for (rule, expected) in [
+            ("lowercase", "inprogress"),
+            ("UPPERCASE", "INPROGRESS"),
+            ("PascalCase", "InProgress"),
+            ("camelCase", "inProgress"),
+            ("snake_case", "in_progress"),
+            ("SCREAMING_SNAKE_CASE", "IN_PROGRESS"),
+            ("kebab-case", "in-progress"),
+            ("SCREAMING-KEBAB-CASE", "IN-PROGRESS"),
+        ] {
+            let source =
+                format!("#[serde(rename_all = {rule:?})] enum A {{ InProgress, #[helpers(value = {expected:?})] B }}");
+            assert!(expand_str(&source).is_err(), "{rule}");
+        }
+    }
+
+    #[test]
+    fn a19_accepts_i64_min_and_rejects_out_of_range_values() {
+        let tokens = expand_str("enum A { #[helpers(value = -9223372036854775808)] B }").unwrap();
+        assert!(tokens.contains("i64 :: MIN"), "{tokens}");
+        assert!(
+            expand_str("enum A { #[helpers(value = -9223372036854775809)] B }")
+                .unwrap_err()
+                .contains("out of range")
+        );
+        assert!(
+            expand_str("enum A { #[helpers(value = 9223372036854775808)] B }")
+                .unwrap_err()
+                .contains("out of range")
+        );
     }
 
     #[test]
