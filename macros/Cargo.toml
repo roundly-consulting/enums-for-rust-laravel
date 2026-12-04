@@ -1,0 +1,25 @@
+[package]
+name = "enums-for-rust-laravel-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The `#[derive(Helpers)]` macro for enums-for-rust-laravel. Use that crate, not this one."
+homepage = "https://roundly-consulting.com/open-source/docs/enums-for-rust-laravel"
+documentation = "https://docs.rs/enums-for-rust-laravel"
+readme = "../README.md"
+keywords = ["laravel", "laravel-rust", "enum", "derive"]
+categories = ["web-programming", "rust-patterns"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[lints]
+workspace = true

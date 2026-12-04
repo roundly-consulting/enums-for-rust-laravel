@@ -1,0 +1,62 @@
+[workspace]
+members = [".", "macros"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Andrej Mihaliak <andrej@mihaliak.com>"]
+repository = "https://github.com/roundly-consulting/enums-for-rust-laravel"
+
+[package]
+name = "enums-for-rust-laravel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Label, option, lookup and presentation helpers for Rust enums in Laravel Rust apps, with labels translated in en and sk."
+homepage = "https://roundly-consulting.com/open-source/docs/enums-for-rust-laravel"
+documentation = "https://docs.rs/enums-for-rust-laravel"
+readme = "README.md"
+keywords = ["laravel", "laravel-rust", "enum", "labels", "i18n"]
+categories = ["web-programming", "rust-patterns", "internationalization"]
+include = ["src/**", "Cargo.toml", "README.md", "LICENSE.md", "CHANGELOG.md"]
+
+[dependencies]
+enums-for-rust-laravel-macros = { version = "=0.1.0", path = "macros" }
+package-toolkit-for-rust-laravel = { version = "0.1", path = "../package-toolkit-for-rust-laravel" }
+laravel-rust = { version = "0.2", default-features = false }
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.2", default-features = false }
+testing-for-rust-laravel = { version = "0.1", path = "../testing-for-rust-laravel" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
