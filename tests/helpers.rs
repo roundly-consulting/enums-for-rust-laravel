@@ -234,10 +234,34 @@ enum Release2 {
 
 #[laravel::test(app = create)]
 #[allow(clippy::unused_async)]
-async fn values_with_dots_are_always_untranslated(app: Application) {
+async fn cr5_values_with_dots_translate_like_any_other(app: Application) {
     let _ = &app;
     assert_eq!(Release2::untranslated(Some("en")), Ok(vec![Release2::V1]));
     assert_eq!(Release2::V1.label(), "V1.0");
+
+    // PHP's `hasForLocale` finds the line, so the case isn't reported missing.
+    assert_eq!(Release2::untranslated(Some("sk")), Ok(vec![]));
+    locale::set("sk");
+    assert_eq!(Release2::V1.label(), "Verzia 1");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Helpers)]
+#[serde(rename_all = "snake_case")]
+#[helpers(translated_labels = "enums.review")]
+enum Review {
+    Blank,
+    Zero,
+}
+
+#[laravel::test(app = create)]
+#[allow(clippy::unused_async)]
+async fn cr1_a_line_equal_to_its_key_is_missing(app: Application) {
+    let _ = &app;
+    // `""` and `"0"` read back as the key (PHP's `$line ?: $key`); PHP treats that as no line.
+    assert_eq!(Review::untranslated(Some("sk")), Ok(vec![Review::Blank, Review::Zero]));
+    locale::set("sk");
+    assert_eq!(Review::Blank.label(), "Blank");
+    assert_eq!(Review::Zero.label(), "Zero");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Helpers)]

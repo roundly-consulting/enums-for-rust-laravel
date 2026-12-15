@@ -339,7 +339,7 @@ pub trait Helpers: Sized + Clone + Serialize + 'static {
 
     /// The cases whose `<group>.<value>` line is missing in exactly `locale` (the current one
     /// when `None`), in declaration order. A line only in the fallback locale still counts as
-    /// missing, and so does a value holding a `.`, which can never match a key.
+    /// missing, and so does a line that reads back as its own key (`""` or `"0"`), as in PHP.
     fn untranslated(locale: Option<&str>) -> Result<Vec<Self>, EnumError> {
         let Some(group) = Self::LABEL_GROUP else {
             return Err(EnumError::LabelsNotTranslated {
@@ -350,10 +350,7 @@ pub trait Helpers: Sized + Clone + Serialize + 'static {
 
         Ok(Self::CASES
             .iter()
-            .filter(|case| {
-                let value = case.value().to_string();
-                value.contains('.') || !translation::has_for_locale(&format!("{group}.{value}"), &locale)
-            })
+            .filter(|case| !has_line(&format!("{group}.{}", case.value()), &locale))
             .cloned()
             .collect())
     }
@@ -361,10 +358,15 @@ pub trait Helpers: Sized + Clone + Serialize + 'static {
 
 /// The line for `key` in the current locale, as the PHP twin's translator `get` reads it: a group
 /// line falls back to the fallback locale, a JSON line (the headline) never does.
-/// The line for `key` in the current locale, as the PHP twin's translator `get` reads it: a group
-/// line falls back to the fallback locale, a JSON line (the headline) never does.
+/// A line that reads back as the key itself (a JSON `""` or `"0"`, which the translator turns into
+/// the key) is no line, as PHP's `LabelGroups::line` treats it.
 fn translated_line(key: &str) -> Option<String> {
-    translation::get_in(&locale::current(), key)
+    translation::get_in(&locale::current(), key).filter(|line| line != key)
+}
+
+/// PHP's `LabelGroups::hasLine`: the line exists in exactly `locale` and isn't the key itself.
+fn has_line(key: &str, locale: &str) -> bool {
+    translation::has_for_locale(key, locale) && translation::get_in(locale, key).is_some_and(|line| line != key)
 }
 
 fn short_type_name<T>() -> &'static str {
