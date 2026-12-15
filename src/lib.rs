@@ -39,6 +39,8 @@
 //! Translations come from the package toolkit's translator, so the application registers its
 //! language files once with `package_toolkit_for_rust_laravel::translation::register_app`.
 
+mod case_ignorable;
+
 use std::fmt;
 
 use package_toolkit_for_rust_laravel::{locale, translation};
@@ -359,6 +361,8 @@ pub trait Helpers: Sized + Clone + Serialize + 'static {
 
 /// The line for `key` in the current locale, as the PHP twin's translator `get` reads it: a group
 /// line falls back to the fallback locale, a JSON line (the headline) never does.
+/// The line for `key` in the current locale, as the PHP twin's translator `get` reads it: a group
+/// line falls back to the fallback locale, a JSON line (the headline) never does.
 fn translated_line(key: &str) -> Option<String> {
     translation::get_in(&locale::current(), key)
 }
@@ -494,17 +498,9 @@ fn is_cased(character: char) -> bool {
         || matches!(character, 'ǅ' | 'ǈ' | 'ǋ' | 'ǲ' | '\u{1F88}'..='\u{1F8F}' | '\u{1F98}'..='\u{1F9F}' | '\u{1FA8}'..='\u{1FAF}' | 'ᾼ' | 'ῌ' | 'ῼ')
 }
 
-/// Unicode's `Case_Ignorable` characters that can appear in enum values: the apostrophe and
-/// mid-word punctuation, modifier letters and symbols, combining marks and format characters.
+/// Unicode's `Case_Ignorable` characters, the full set PHP's mbstring uses (see `case_ignorable`).
 fn is_case_ignorable(character: char) -> bool {
-    matches!(
-        character,
-        '\'' | '.' | ':' | '^' | '`' | '\u{00A8}' | '\u{00AD}' | '\u{00AF}' | '\u{00B4}' | '\u{00B7}' | '\u{00B8}'
-            | '\u{02B0}'..='\u{036F}'
-            | '\u{2018}' | '\u{2019}' | '\u{2024}' | '\u{2027}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{FE13}' | '\u{FE52}' | '\u{FE55}' | '\u{FF07}' | '\u{FF0E}' | '\u{FF1A}'
-    )
+    case_ignorable::contains(character)
 }
 
 /// The title-case form of a character (Rust's standard library only has upper and lower case):

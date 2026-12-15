@@ -6,6 +6,10 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 
 ## Unreleased
 
+
+### Fixed
+- `headline()` uses the full Unicode `Case_Ignorable` set, as PHP's `mb_convert_case` does, so marks, format characters and modifier letters no longer split a word (`a\u{1DC4}b`, `a·b`, `ᴬa`).
+
 ## 0.1.0 - Unreleased
 
 ### Added

@@ -306,5 +306,53 @@
     {
         "input": "aͅ ͅb",
         "headline": "Aͅ ΙB"
+    },
+    {
+        "input": "a᷄b",
+        "headline": "A᷄b"
+    },
+    {
+        "input": "a·b",
+        "headline": "A·b"
+    },
+    {
+        "input": "ᴬa",
+        "headline": "ᴬA"
+    },
+    {
+        "input": "a҃b",
+        "headline": "A҃b"
+    },
+    {
+        "input": "a᪰b",
+        "headline": "A᪰b"
+    },
+    {
+        "input": "a⃐b",
+        "headline": "A⃐b"
+    },
+    {
+        "input": "a⁠b",
+        "headline": "A⁠b"
+    },
+    {
+        "input": "a︀b",
+        "headline": "A︀b"
+    },
+    {
+        "input": "a︠b",
+        "headline": "A︠b"
+    },
+    {
+        "input": "a﻿b",
+        "headline": "A﻿b"
+    },
+    {
+        "input": "a🏻b",
+        "headline": "A🏻b"
+    },
+    {
+        "input": "aᵪb",
+        "headline": "Aᵪb"
     }
 ]

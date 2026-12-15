@@ -8,7 +8,7 @@ fn b17_a18_headlines_match_the_php_twin() {
     let cases = goldens.as_array().expect("an array");
     // B17/A18 added Greek final sigma, Georgian, Armenian ligatures, iota subscripts, Roman
     // numerals, circled letters and the combining iota subscript to the PHP fixture.
-    assert_eq!(cases.len(), 77, "the golden holds every case the PHP twin pins");
+    assert_eq!(cases.len(), 89, "the golden holds every case the PHP twin pins");
 
     let mut mismatches = Vec::new();
     for case in cases {
