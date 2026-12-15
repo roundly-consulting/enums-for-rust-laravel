@@ -10,6 +10,7 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 ### Fixed
 - `headline()` uses the full Unicode `Case_Ignorable` set, as PHP's `mb_convert_case` does, so marks, format characters and modifier letters no longer split a word (`a\u{1DC4}b`, `a·b`, `ᴬa`).
 - A label line that reads back as its key (`""` or `"0"`) counts as missing, as in PHP: `label()` shows the headline and `untranslated()` lists the case. A value holding a `.` is looked up like any other instead of always reported missing.
+- The duplicate-value check models what `value()` returns: a case Serde tags, leaves untagged or skips is known by its name, raw identifiers (`r#struct`) are named without the prefix, `5` and `"5"` collide, and the default label group snake-cases before ASCII capitals only (`StavÚčtu` is `stavúčtu`).
 
 ## 0.1.0 - Unreleased
 

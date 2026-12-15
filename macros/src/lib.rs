@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{
     Attribute, Data, DataEnum, DeriveInput, Expr, ExprLit, ExprUnary, Fields, Lit, LitStr, UnOp, parse_macro_input,
 };
@@ -83,9 +84,9 @@ fn enum_data(input: &DeriveInput) -> syn::Result<&DataEnum> {
 fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let data = enum_data(input)?;
     let name = &input.ident;
-    let options = enum_options(&input.attrs, &name.to_string())?;
-    let rename_all = serde_rename_all(&input.attrs);
-    let mut taken: HashMap<Value, String> = HashMap::new();
+    let options = enum_options(&input.attrs, &name.unraw().to_string())?;
+    let serde_names = serde_names(&input.attrs);
+    let mut taken: HashMap<String, String> = HashMap::new();
 
     let mut variants = Vec::new();
     let mut names = Vec::new();
@@ -103,13 +104,13 @@ fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         let ident = &variant.ident;
         let variant_options = variant_options(&variant.attrs)?;
         variants.push(quote!(Self::#ident));
-        names.push(ident.to_string());
+        names.push(ident.unraw().to_string());
 
         claim_value(
             &mut taken,
             variant,
             variant_options.value.as_ref().map(|(value, _)| value),
-            rename_all.as_deref(),
+            &serde_names,
         )?;
 
         if let Some((_, value)) = &variant_options.value {
@@ -293,33 +294,63 @@ fn value_tokens(expression: &Expr) -> syn::Result<(Value, TokenStream2)> {
     ))
 }
 
-/// The enum's Serde `rename_all` rule (`PascalCase`, Serde's default, when it has none), or
-/// `None` when Serde doesn't serialize its cases as plain names (`tag`, `untagged`, `into`, ...).
-fn serde_rename_all(attributes: &[Attribute]) -> Option<String> {
+/// How Serde names the enum's unit variants, which is what `value()` reads when a case has no
+/// explicit value.
+enum SerdeNames {
+    /// Plain strings: the `rename_all` rule (`PascalCase`, Serde's default, when it has none).
+    Plain(String),
+    /// Not a plain string (`tag`, `content`, `untagged`): `value()` falls back to the case name.
+    CaseName,
+    /// Serialized through another type (`into`, `remote`, ...): unknown here.
+    Unknown,
+}
+
+fn serde_names(attributes: &[Attribute]) -> SerdeNames {
     let mut rule = "PascalCase".to_owned();
+    let mut names = None;
     for attribute in attributes.iter().filter(|attribute| attribute.path().is_ident("serde")) {
-        let mut plain = true;
         let parsed = attribute.parse_nested_meta(|meta| {
             if meta.path.is_ident("rename_all") {
                 if let Some(value) = serialize_string(&meta)? {
                     rule = value;
                 }
-            } else if ["tag", "content", "untagged", "into", "remote", "transparent"]
+            } else if ["tag", "content", "untagged"]
                 .iter()
                 .any(|name| meta.path.is_ident(name))
             {
-                plain = false;
+                names.get_or_insert(SerdeNames::CaseName);
+                skip_value(&meta)?;
+            } else if ["into", "remote", "transparent"]
+                .iter()
+                .any(|name| meta.path.is_ident(name))
+            {
+                names = Some(SerdeNames::Unknown);
                 skip_value(&meta)?;
             } else {
                 skip_value(&meta)?;
             }
             Ok(())
         });
-        if parsed.is_err() || !plain {
-            return None;
+        if parsed.is_err() {
+            return SerdeNames::Unknown;
         }
     }
-    Some(rule)
+    names.unwrap_or(SerdeNames::Plain(rule))
+}
+
+/// Whether Serde refuses to serialize the variant (`skip`, `skip_serializing`), so `value()`
+/// falls back to the case name.
+fn serde_skipped(attributes: &[Attribute]) -> bool {
+    let mut skipped = false;
+    for attribute in attributes.iter().filter(|attribute| attribute.path().is_ident("serde")) {
+        let _ = attribute.parse_nested_meta(|meta| {
+            if meta.path.is_ident("skip") || meta.path.is_ident("skip_serializing") {
+                skipped = true;
+            }
+            skip_value(&meta)
+        });
+    }
+    skipped
 }
 
 /// The name Serde serializes a unit variant as: its `rename`, or `rule` applied to its name.
@@ -341,21 +372,23 @@ fn serde_name(attributes: &[Attribute], variant: &str, rule: &str) -> String {
 }
 
 /// Records `variant`'s value in `taken`, failing on a value another case already has. PHP refuses
-/// two cases with one value; here one case would be unreachable by value. A case without an
-/// explicit value is known by its Serde name, unless Serde doesn't serialize plain names.
+/// two cases with one value; here one case would be unreachable by value. Values compare by their
+/// text, so `5` and `"5"` collide as they do in `to_options()`. A case without an explicit value
+/// is known by what `value()` returns for it: its Serde name, or its own name when Serde doesn't
+/// serialize it as a plain string.
 fn claim_value(
-    taken: &mut HashMap<Value, String>,
+    taken: &mut HashMap<String, String>,
     variant: &syn::Variant,
     explicit: Option<&Value>,
-    rename_all: Option<&str>,
+    serde_names: &SerdeNames,
 ) -> syn::Result<()> {
-    let ident = variant.ident.to_string();
-    let value = match explicit {
-        Some(value) => value.clone(),
-        None => match rename_all {
-            Some(rule) => Value::String(serde_name(&variant.attrs, &ident, rule)),
-            None => return Ok(()),
-        },
+    let ident = variant.ident.unraw().to_string();
+    let value = match (explicit, serde_names) {
+        (Some(value), _) => value.to_string(),
+        (None, SerdeNames::Unknown) => return Ok(()),
+        (None, _) if serde_skipped(&variant.attrs) => ident.clone(),
+        (None, SerdeNames::Plain(rule)) => serde_name(&variant.attrs, &ident, rule),
+        (None, SerdeNames::CaseName) => ident.clone(),
     };
     if let Some(other) = taken.get(&value) {
         return Err(syn::Error::new_spanned(
@@ -439,12 +472,13 @@ fn validate_group(group: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Laravel's `Str::snake` for a type name: an underscore before every capital but the first,
-/// then lower case (`OrderStatus` is `order_status`, `HTTPMethod` is `h_t_t_p_method`).
+/// Laravel's `Str::snake` for a type name: an underscore before every ASCII capital but the first
+/// (its `(.)(?=[A-Z])`), then lower case (`OrderStatus` is `order_status`, `HTTPMethod` is
+/// `h_t_t_p_method`, `StavÚčtu` is `stavúčtu`).
 fn snake(name: &str) -> String {
     let mut result = String::new();
     for (index, character) in name.chars().enumerate() {
-        if character.is_uppercase() && index > 0 {
+        if character.is_ascii_uppercase() && index > 0 {
             result.push('_');
         }
         result.extend(character.to_lowercase());
@@ -570,12 +604,7 @@ mod tests {
             )
             .is_err()
         );
-        // Serde doesn't serialize plain names here, so only explicit values are compared.
-        assert!(expand_str("#[serde(tag = \"t\")] enum A { B, #[helpers(value = \"B\")] C }").is_ok());
-        assert!(expand_str("#[serde(untagged)] enum A { B, #[helpers(value = \"B\")] C }").is_ok());
-
-        // Strings and integers never collide, and distinct Serde names pass.
-        assert!(expand_str("enum A { #[helpers(value = 5)] B, #[helpers(value = \"5\")] C }").is_ok());
+        // Strings and integers never collide here, and distinct Serde names pass.
         assert!(
             expand_str(
                 "#[serde(rename_all = \"kebab-case\")] enum A { HotNews, #[helpers(value = \"hot_news\")] Old }"
@@ -616,6 +645,54 @@ mod tests {
                 .unwrap_err()
                 .contains("out of range")
         );
+    }
+
+    #[test]
+    fn cr2_a_case_serde_wont_name_plainly_is_known_by_its_name() {
+        // `tag` / `untagged` / a skipped case: the runtime value falls back to the case name.
+        assert!(expand_str("#[serde(tag = \"t\")] enum A { B, #[helpers(value = \"B\")] C }").is_err());
+        assert!(expand_str("#[serde(untagged)] enum A { B, #[helpers(value = \"B\")] C }").is_err());
+        assert!(
+            expand_str(
+                "#[serde(rename_all = \"snake_case\")] enum S { #[serde(skip)] Foo, #[helpers(value = \"Foo\")] Bar }"
+            )
+            .is_err()
+        );
+        assert!(
+            expand_str(
+                "#[serde(rename_all = \"snake_case\")] enum S { #[serde(skip_serializing)] Foo, #[helpers(value = \"Foo\")] Bar }"
+            )
+            .is_err()
+        );
+        // ... and not by the Serde name it never serializes.
+        assert!(
+            expand_str(
+                "#[serde(rename_all = \"snake_case\")] enum S { #[serde(skip)] Foo, #[helpers(value = \"foo\")] Bar }"
+            )
+            .is_ok()
+        );
+        // `into` / `remote`: the serialized form is unknown, so only explicit values are compared.
+        assert!(expand_str("#[serde(into = \"String\")] enum A { B, #[helpers(value = \"B\")] C }").is_ok());
+    }
+
+    #[test]
+    fn cr3_raw_identifiers_are_named_without_the_prefix() {
+        let tokens = expand_str("enum Kw { r#struct }").unwrap();
+        assert!(tokens.contains("\"struct\""), "{tokens}");
+        assert!(!tokens.contains("\"r#struct\""), "{tokens}");
+        assert!(expand_str("enum Kw { r#struct, #[helpers(value = \"struct\")] B }").is_err());
+    }
+
+    #[test]
+    fn cr4_an_integer_and_a_string_value_of_one_form_collide() {
+        let error = expand_str("enum M { #[helpers(value = 5)] A, #[helpers(value = \"5\")] B }").unwrap_err();
+        assert!(error.contains("duplicate value `5`"), "{error}");
+    }
+
+    #[test]
+    fn cr6_snake_splits_before_ascii_capitals_only() {
+        assert_eq!(snake("StavÚčtu"), "stavúčtu");
+        assert_eq!(snake("ÚčetStav"), "účet_stav");
     }
 
     #[test]
