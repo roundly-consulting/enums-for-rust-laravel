@@ -51,14 +51,16 @@ pub enum OrderStatus {
     Shipped,
 }
 
-OrderStatus::InProgress.value();          // "in_progress": what the database stores
-OrderStatus::InProgress.label();          // "In Progress", or the sk line in an sk request
-OrderStatus::names();                     // ["Pending", "InProgress", "Shipped"]
-OrderStatus::options();                   // [{value, label, name}, …] for a <select>
-OrderStatus::presentations();             // [{value, label, color}, …] for badges
-OrderStatus::try_from_name("Shipped");    // Some(OrderStatus::Shipped)
-OrderStatus::from_label("Na ceste");      // Ok(OrderStatus::Shipped) in Slovak
-OrderStatus::untranslated(Some("sk"));    // cases still missing a Slovak label
+fn main() {
+    OrderStatus::InProgress.value();          // "in_progress": what the database stores
+    OrderStatus::InProgress.label();          // "In Progress", or the sk line in an sk request
+    OrderStatus::names();                     // ["Pending", "InProgress", "Shipped"]
+    OrderStatus::options();                   // [{value, label, name}, …] for a <select>
+    OrderStatus::presentations();             // [{value, label, color}, …] for badges
+    OrderStatus::try_from_name("Shipped");    // Some(OrderStatus::Shipped)
+    OrderStatus::from_label("Na ceste");      // Ok(OrderStatus::Shipped) in Slovak
+    OrderStatus::untranslated(Some("sk"));    // cases still missing a Slovak label
+}
 ```
 
 Labels come from your application's language files, registered once with
