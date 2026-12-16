@@ -4,7 +4,7 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.1.0 - 2026-12-16
 
 ### Changed
 
@@ -16,8 +16,6 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 - A label line that reads back as its key (`""` or `"0"`) counts as missing, as in PHP: `label()` shows the headline and `untranslated()` lists the case. A value holding a `.` is looked up like any other instead of always reported missing.
 - The duplicate-value check models what `value()` returns: a case Serde tags, leaves untagged or skips is known by its name, raw identifiers (`r#struct`) are named without the prefix, `5` and `"5"` collide, and the default label group snake-cases before ASCII capitals only (`StavÚčtu` is `stavúčtu`).
 - The README example compiles: its calls sit in `fn main`.
-
-## 0.1.0 - Unreleased
 
 ### Added
 
