@@ -6,6 +6,10 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 
 ## Unreleased
 
+### Changed
+
+- Builds on Laravel Rust 0.3 (`laravel-rust = "0.3"`).
+
 ### Fixed
 
 - `headline()` uses the full Unicode `Case_Ignorable` set, as PHP's `mb_convert_case` does, so marks, format characters and modifier letters no longer split a word (`a\u{1DC4}b`, `a·b`, `ᴬa`).
@@ -17,7 +21,7 @@ All notable changes to `enums-for-rust-laravel` are documented in this file. The
 
 ### Added
 
-- First release: the Rust twin of [`enums-for-laravel`](https://github.com/roundly-consulting/enums-for-laravel) for Laravel Rust 0.2.
+- First release: the Rust twin of [`enums-for-laravel`](https://github.com/roundly-consulting/enums-for-laravel) for Laravel Rust 0.3.
 - `headline()` matches PHP's `Str::headline` for Greek final sigma, Georgian, Armenian ligatures,
   iota subscripts and Roman numerals / circled letters (pinned by the PHP-generated golden).
 - `#[derive(Helpers)]` rejects two cases with the same value at compile time and accepts
