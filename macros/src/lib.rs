@@ -604,7 +604,7 @@ mod tests {
             )
             .is_err()
         );
-        // Strings and integers never collide here, and distinct Serde names pass.
+        // Distinct Serde names pass: `hot-news` (kebab-case) is not `hot_news`.
         assert!(
             expand_str(
                 "#[serde(rename_all = \"kebab-case\")] enum A { HotNews, #[helpers(value = \"hot_news\")] Old }"
